@@ -1,9 +1,8 @@
-# ============================================================
 # GEOPORTAL MITIGASI BENCANA KABUPATEN PACITAN
 # Tampilan pakai shinydashboard dan leaflet
-# ============================================================
 
-# IDENTITAS KELOMPOK
+# 1. IDENTITAS KELOMPOK
+
 info_kelompok <- list(
   judul   = "Geoportal Mitigasi Bencana Kabupaten Pacitan",
   kelompok = "Kelompok 5",
@@ -17,8 +16,9 @@ info_kelompok <- list(
 )
 
 
-# 1. PACKAGE DAN SCRIPT PENDUKUNG
+# 2. PACKAGE DAN SCRIPT PENDUKUNG
 
+# Cek semua package sudah terpasang
 packages <- c(
   "shiny", "shinydashboard", "leaflet", "sf", "DBI", "RPostgres",
   "dplyr", "dotenv", "terra", "raster", "base64enc"
@@ -32,6 +32,7 @@ if (length(missing) > 0) {
   stop("Install package: ", paste(missing, collapse = ", "))
 }
 
+# Panggil package
 library(shiny)
 library(shinydashboard)
 library(leaflet)
@@ -42,11 +43,12 @@ library(dplyr)
 library(terra)
 library(raster)
 
+# Panggil script pendukung (koneksi database, ambil data, raster)
 source("config.R")
 source("data.R")
 source("raster.R")
 
-# Alamat GeoServer
+# Alamat GeoServer (bisa diganti lewat environment variable)
 gs_url <- sub("/+$", "", Sys.getenv("GEOSERVER_URL", "http://localhost:8080/geoserver"))
 gs_ws  <- Sys.getenv("GEOSERVER_WS", "Pacitan")
 wms_url <- paste0(gs_url, "/", gs_ws, "/wms")
@@ -54,18 +56,21 @@ wfs_url <- paste0(gs_url, "/", gs_ws, "/ows")
 wcs_url <- paste0(gs_url, "/", gs_ws, "/ows")
 
 
-# 2. MEMUAT DATA
+# 3. MEMUAT DATA
 
 message("Memuat data dari PostGIS...")
 
+# Ambil semua data dari PostGIS
 geo <- load_geo_data()
 
+# Pisahkan hasilnya per layer
 kabupaten <- geo$kabupaten
 kecamatan <- geo$kecamatan
 permukiman <- geo$permukiman
 faskes <- geo$faskes
 analisis <- geo$analisis
 
+# Pilihan kecamatan untuk dropdown
 daftar_kecamatan <- sort(unique(na.omit(kecamatan$wadmkc)))
 
 if (length(daftar_kecamatan) == 0) {
@@ -83,13 +88,14 @@ faskes$jenis <- ifelse(
   ifelse(!is.na(faskes$remark) & faskes$remark != "", faskes$remark, "-")
 )
 
-# Nama jenis disingkat biar muat
+# Singkat nama jenis faskes supaya muat di dropdown
 singkat_jenis <- function(x) {
   x <- ifelse(is.na(x) | x == "", "-", x)
   x <- sub("^Rumah Sakit Khusus$", "RS Khusus", x)
   sub("^Fasilitas Kesehatan Lainnya$", "Faskes lain", x)
 }
 
+# Pilihan faskes untuk dropdown
 pilihan_faskes <- setNames(
   as.character(faskes$id),
   paste0(
@@ -99,7 +105,7 @@ pilihan_faskes <- setNames(
   )
 )
 
-# Indeks rata-rata bahaya tiap kecamatan (0 - 1)
+# Kolom indeks rata-rata bahaya tiap kecamatan (skala 0 - 1) dan nama tampilannya
 nama_bencana <- c(
   drought_mean = "Kekeringan",
   earthquake_mean = "Gempa Bumi",
@@ -111,7 +117,7 @@ nama_bencana <- c(
   multi_mean = "Multibahaya"
 )
 
-# Pilihan jenis bahaya
+# Daftar jenis bahaya untuk menu pilihan
 jenis_valid <- names(raster_tables)
 jenis_ringkasan <- c(names(raster_tables), "Multibencana")
 
@@ -126,14 +132,16 @@ wms_layer <- c(
   "Tsunami"        = "HAZARD_INDEX_TSUNAMI"
 )
 
-# Luas untuk halaman ringkasan
+# Luas kabupaten dan permukiman (km2) untuk halaman Ringkasan
 luas_kab_km2 <- as.numeric(sum(sf::st_area(sf::st_transform(kabupaten, 32749)))) / 1e6
 luas_pem_km2 <- as.numeric(sum(sf::st_area(sf::st_transform(permukiman, 32749)))) / 1e6
 
+# Format angka gaya Indonesia (titik untuk ribuan, koma untuk desimal)
 format_id <- function(x, d = 1) {
   format(round(x, d), big.mark = ".", decimal.mark = ",", nsmall = d)
 }
 
+# Pilihan peta dasar
 basemaps <- c(
   "OpenStreetMap"     = "OpenStreetMap",
   "Citra Satelit"     = "Esri.WorldImagery",
@@ -147,6 +155,7 @@ url_label <- paste0(
   "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
 )
 
+# Grup lapisan yang muncul di kontrol peta
 grup_overlay <- c(
   "Batas Kabupaten", "Batas Kecamatan", "Area Permukiman", "Fasilitas Kesehatan",
   "Tematik Kecamatan", "Indeks Bahaya", "Indeks Bahaya (WMS)",
@@ -155,7 +164,7 @@ grup_overlay <- c(
 )
 
 
-# 3. FUNGSI BANTU
+# 4. FUNGSI BANTU
 
 # Ambil data dari database (nilai dikirim lewat parameter)
 query_df <- function(sql, params = NULL) {
@@ -164,7 +173,7 @@ query_df <- function(sql, params = NULL) {
   DBI::dbGetQuery(con, sql, params = params)
 }
 
-# Sama, tapi untuk data yang ada geometrinya
+# Sama seperti query_df, tapi untuk data yang punya geometri
 query_sf <- function(sql, params = NULL) {
   df <- query_df(sql, params)
   if (nrow(df) == 0) {
@@ -174,6 +183,7 @@ query_sf <- function(sql, params = NULL) {
   sf::st_as_sf(df, sf_column_name = "geom")
 }
 
+# Buang geometri, hasilnya data frame biasa
 tanpa_geom <- function(x) {
   if (inherits(x, "sf")) sf::st_drop_geometry(x) else as.data.frame(x)
 }
@@ -187,7 +197,7 @@ tulis_geojson <- function(x, file) {
   )
 }
 
-# Cek GeoServer nyala atau tidak
+# Cek GeoServer aktif atau tidak
 cek_geoserver <- function(url) {
   op <- options(timeout = 5)
   on.exit(options(op), add = TRUE)
@@ -205,15 +215,17 @@ cek_geoserver <- function(url) {
   }, error = function(e) FALSE)
 }
 
-# Simpan hasil hitungan biar tidak dihitung ulang
+# Cache hasil hitungan supaya tidak dihitung ulang
 .cache_analisis <- new.env(parent = emptyenv())
 
 hitung_terpapar <- function(jenis, ambang) {
+  # Langkah 1: pakai hasil cache kalau sudah pernah dihitung
   kunci <- paste("terpapar", jenis, ambang, sep = "|")
   if (exists(kunci, envir = .cache_analisis, inherits = FALSE)) {
     return(get(kunci, envir = .cache_analisis, inherits = FALSE))
   }
   
+  # Langkah 2: hitung di database (tabel ringkasan dan zona terpapar)
   tabel <- query_df(
     "SELECT * FROM public.fn_keterpaparan_permukiman($1::text, $2::double precision)",
     list(jenis, ambang)
@@ -224,16 +236,17 @@ hitung_terpapar <- function(jenis, ambang) {
     list(jenis, ambang)
   )
   
+  # Langkah 3: simpan ke cache
   hasil <- list(tabel = tabel, zona = zona, jenis = jenis, ambang = ambang)
   assign(kunci, hasil, envir = .cache_analisis)
   hasil
 }
 
 
-# 4. TAMPILAN APLIKASI
+# 5. TAMPILAN APLIKASI
 
 css <- "
-  /* warna utama */
+  /* Warna utama */
   .skin-blue .main-header .logo { background:#0B3C5D; font-weight:600; letter-spacing:.3px; }
   .skin-blue .main-header .logo:hover { background:#0B3C5D; }
   .skin-blue .main-header .navbar { background:#145374; }
@@ -247,7 +260,7 @@ css <- "
   .content { padding:0; }
   .sidebar-foot { padding:14px 16px; font-size:11.5px; color:#8FA5B3; line-height:1.5; }
 
-  /* halaman peta */
+  /* Halaman peta */
   .peta-wrap { position:relative; height:calc(100vh - 50px); }
   .peta-wrap #peta { height:100% !important; }
   .panel-kontrol {
@@ -265,7 +278,7 @@ css <- "
   #info_bencana { overflow-x:auto; width:100%; }
   #info_bencana table { white-space:nowrap; }
 
-  /* halaman lain */
+  /* Halaman lain */
   .halaman { padding:20px; }
   .halaman .box { border-top-color:#145374; }
   .kartu-teks { background:#fff; border-radius:8px; padding:18px 22px;
@@ -277,7 +290,7 @@ css <- "
   .status-ok { color:#1E8449; font-weight:600; }
   .status-gagal { color:#B03A2E; font-weight:600; }
 
-  /* tampilan tambahan */
+  /* Tampilan tambahan (sebagian menimpa gaya di atas) */
   body, h1, h2, h3, h4, h5, .main-header .logo {
     font-family:'Plus Jakarta Sans','Segoe UI',Roboto,Arial,sans-serif;
   }
@@ -357,7 +370,7 @@ css <- "
   .leaflet-popup-content-wrapper { border-radius:12px; }
   .info.legend { border-radius:10px; }
 
-  /* tabel layer */
+  /* Tabel layer */
   .halaman { display:flow-root; min-height:calc(100vh - 50px); }
   #tabel_layanan table { width:100%; margin:0; }
   #tabel_layanan th, #tabel_layanan td { padding:11px 14px; vertical-align:middle; }
@@ -366,7 +379,7 @@ css <- "
   .cek-ya { background:#DCF3EA; color:#13604F; }
   .cek-tidak { background:#EEF2F6; color:#94A3B8; }
 
-    /* kalau dibuka di hp (iPhone Safari & Android) */
+  /* Tampilan di HP (iPhone Safari dan Android) */
   @media (max-width:767px) {
     .peta-wrap {
       height:calc(100vh - 50px);
@@ -386,6 +399,8 @@ css <- "
     .leaflet-control-zoom { display:none; }
   }
 "
+
+# Susunan halaman: header, sidebar, lalu isi tiap menu
 ui <- dashboardPage(
   title = "Geoportal Pacitan",
   skin = "blue",
@@ -427,7 +442,7 @@ ui <- dashboardPage(
     
     tabItems(
       
-      # PETA INTERAKTIF
+      # HALAMAN PETA INTERAKTIF
       tabItem(
         tabName = "peta",
         div(
@@ -554,7 +569,7 @@ ui <- dashboardPage(
         )
       ),
       
-      # RINGKASAN
+      # HALAMAN RINGKASAN
       tabItem(
         tabName = "ringkasan",
         div(
@@ -603,7 +618,7 @@ ui <- dashboardPage(
         )
       ),
       
-      # KATALOG DATA
+      # HALAMAN KATALOG DATA
       tabItem(
         tabName = "katalog",
         div(
@@ -627,7 +642,7 @@ ui <- dashboardPage(
         )
       ),
       
-      # LAYANAN OGC
+      # HALAMAN LAYANAN OGC
       tabItem(
         tabName = "ogc",
         div(
@@ -662,7 +677,7 @@ ui <- dashboardPage(
         )
       ),
       
-      # TENTANG
+      # HALAMAN TENTANG
       tabItem(
         tabName = "tentang",
         div(
@@ -705,11 +720,11 @@ ui <- dashboardPage(
 )
 
 
-# 5. PROSES APLIKASI
+# 6. PROSES APLIKASI (SERVER)
 
 server <- function(input, output, session) {
   
-  # Pesan kalau ada error
+  # Tampilkan pesan error di layar
   lapor_galat <- function(prefix, e) {
     showNotification(
       paste(prefix, conditionMessage(e)),
@@ -832,6 +847,7 @@ server <- function(input, output, session) {
     req(isTRUE(input$tampilkan_radius))
     req(input$pilih_faskes, input$radius_layanan)
     
+    # Langkah 1: ambil faskes yang dipilih
     fasilitas <- faskes %>%
       filter(as.character(id) == input$pilih_faskes)
     
@@ -839,6 +855,7 @@ server <- function(input, output, session) {
       need(nrow(fasilitas) == 1, "Fasilitas tidak ditemukan.")
     )
     
+    # Langkah 2: ambil koordinat faskes dan cek radius
     koordinat <- st_coordinates(fasilitas)
     
     lon <- koordinat[1, "X"]
@@ -849,6 +866,7 @@ server <- function(input, output, session) {
       need(is.finite(radius) && radius > 0 && radius <= 10000, "Radius tidak valid.")
     )
     
+    # Langkah 3: cari permukiman dalam radius di database
     hasil <- query_sf(
       "SELECT kecamatan, luas_ha, ST_AsEWKB(ST_Transform(geom, 4326)) AS geom
        FROM public.fn_permukiman_dalam_radius(
@@ -905,6 +923,7 @@ server <- function(input, output, session) {
   
   terpapar_hasil <- eventReactive(input$hitung_terpapar, {
     
+    # Langkah 1: ambil input dan cek isinya
     jenis <- input$jenis_terpapar
     ambang <- as.numeric(input$ambang_terpapar)
     
@@ -913,6 +932,7 @@ server <- function(input, output, session) {
       need(is.finite(ambang) && ambang >= 0 && ambang <= 1, "Ambang tidak valid.")
     )
     
+    # Langkah 2: hitung keterpaparan di database
     withProgress(message = "Menghitung keterpaparan permukiman...", value = 0.3, {
       hitung_terpapar(jenis, ambang)
     })
@@ -985,6 +1005,7 @@ server <- function(input, output, session) {
   
   faskes_hasil <- eventReactive(input$hitung_faskes, {
     
+    # Langkah 1: ambil input dan cek isinya
     jenis <- input$jenis_faskes
     ambang <- as.numeric(input$ambang_faskes)
     
@@ -993,6 +1014,7 @@ server <- function(input, output, session) {
       need(is.finite(ambang) && ambang >= 0 && ambang <= 1, "Ambang tidak valid.")
     )
     
+    # Langkah 2: cek faskes yang terpapar di database
     withProgress(message = "Memeriksa fasilitas kesehatan...", value = 0.4, {
       data <- query_sf(
         "SELECT id, kecamatan, jenis, alamat, nilai_indeks, terpapar,
@@ -1110,7 +1132,7 @@ server <- function(input, output, session) {
   )
   
   
-  # KATALOG METADATA
+  # HALAMAN KATALOG DATA
   
   katalog <- reactiveVal(NULL)
   
@@ -1141,7 +1163,7 @@ server <- function(input, output, session) {
     d
   }, striped = TRUE, bordered = TRUE, na = "-")
   
-  # Detail dataset yang dipilih
+  # Detail dataset: isi pilihan dropdown, lalu tampilkan detail dataset yang dipilih
   observe({
     d <- katalog()
     req(!is.null(d), nrow(d) > 0, "dataset_id" %in% names(d))
@@ -1186,7 +1208,7 @@ server <- function(input, output, session) {
   )
   
   
-  # LAYANAN OGC
+  # HALAMAN LAYANAN OGC
   
   status_gs <- reactiveVal("")
   
@@ -1208,13 +1230,14 @@ server <- function(input, output, session) {
     
     nt <- if ("nama_tabel" %in% names(d)) d$nama_tabel else d$judul
     
+    # Nama layer di GeoServer (raster hazard memakai awalan HAZARD_INDEX_)
     layer_gs <- ifelse(
       grepl("^hazard_", nt),
       toupper(sub("^hazard_", "HAZARD_INDEX_", nt)),
       nt
     )
     
-    # tanda ya / tidak
+    # Penanda ya / tidak untuk kolom layanan
     tanda <- function(ada) {
       ifelse(
         ada,
@@ -1223,6 +1246,7 @@ server <- function(input, output, session) {
       )
     }
     
+    # Layanan per layer: raster lewat WMS dan WCS, vektor lewat WMS dan WFS
     raster <- grepl("^hazard_", nt)
     ada_wms <- !is.na(d$layanan_wms) & d$layanan_wms != ""
     ada_wfs <- !is.na(d$layanan_wfs) & d$layanan_wfs != ""
@@ -1253,7 +1277,9 @@ server <- function(input, output, session) {
       addMapPane("bahaya", zIndex = 350) %>%
       addMapPane("titik", zIndex = 450)
     
+    # Tambah peta dasar
     for (i in seq_along(basemaps)) {
+      # Tambah lapisan label (untuk Satelit + Label)
       peta <- peta %>%
         addProviderTiles(
           providers[[basemaps[[i]]]],
@@ -1264,6 +1290,8 @@ server <- function(input, output, session) {
     peta <- peta %>%
       addTiles(urlTemplate = url_label, group = "Satelit + Label")
     
+    # Tambah lapisan data, kontrol lapisan, skala, dan alat ukur, lalu zoom awal ke Pacitan
+    # (sisi kiri diberi ruang untuk panel kontrol di layar lebar)
     peta %>%
       addPolygons(
         data = kabupaten,
@@ -1363,6 +1391,7 @@ server <- function(input, output, session) {
       )
   }, ignoreInit = TRUE)
   
+  # Kembali ke tampilan seluruh Pacitan
   observeEvent(input$reset_peta, {
     updateSelectInput(session, "pilih_kecamatan", selected = "all")
     
@@ -1380,12 +1409,14 @@ server <- function(input, output, session) {
   # LAPISAN INDEKS BAHAYA (tematik, raster PostGIS, atau WMS GeoServer)
   observe({
     
+    # Bersihkan lapisan dan legenda sebelumnya
     proxy <- leafletProxy("peta") %>%
       clearGroup(c("Indeks Bahaya", "Indeks Bahaya (WMS)", "Tematik Kecamatan")) %>%
       removeControl("legend_bahaya")
     
     mode <- input$mode_bahaya
     
+    # Mode "Tidak ditampilkan": cukup bersihkan lapisan
     if (is.null(mode) || mode == "none") {
       return()
     }
@@ -1393,7 +1424,7 @@ server <- function(input, output, session) {
     jenis <- input$jenis_bencana
     req(jenis %in% jenis_valid)
     
-    # peta tematik per kecamatan
+    # Mode peta tematik per kecamatan
     if (mode == "choro") {
       
       kol <- names(nama_bencana)[match(jenis, nama_bencana)]
@@ -1441,7 +1472,7 @@ server <- function(input, output, session) {
       return()
     }
     
-    # dari WMS GeoServer
+    # Mode WMS GeoServer
     if (mode == "wms") {
       
       pal <- colorNumeric("YlOrRd", domain = c(0, 1))
@@ -1467,7 +1498,7 @@ server <- function(input, output, session) {
       return()
     }
     
-    # raster dari PostGIS
+    # Mode raster PostGIS
     r <- raster_terpilih()
     req(r)
     
@@ -1512,6 +1543,7 @@ server <- function(input, output, session) {
     hasil <- tryCatch(radius_hasil(), error = function(e) NULL)
     req(hasil)
     
+    # Radius (meter) diubah ke derajat, dikali 1,3 supaya ada ruang di tepi
     d <- hasil$radius / 111320 * 1.3
     
     proxy <- proxy %>%
@@ -1583,6 +1615,7 @@ server <- function(input, output, session) {
     req(nrow(h$data) > 0)
     
     d <- h$data
+    # Warna titik: merah terpapar, hijau tidak terpapar, abu-abu tidak ada data
     d$warna <- ifelse(
       d$terpapar, "#C0392B",
       ifelse(is.na(d$nilai_indeks), "#7F8C8D", "#27AE60")
@@ -1619,6 +1652,6 @@ server <- function(input, output, session) {
 }
 
 
-# 6. MENJALANKAN APLIKASI
+# 7. MENJALANKAN APLIKASI
 
 shinyApp(ui, server)

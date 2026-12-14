@@ -1,8 +1,9 @@
-# ============================================================
-# PENGAMBILAN DATA GEO SPASIAL
-# ============================================================
+# PENGAMBILAN DATA GEOSPASIAL
+# Baca data dari PostGIS dan rapikan geometrinya
 
-# Membersihkan geometri dan menyesuaikan CRS untuk peta
+# 1. FUNGSI PEMBERSIH GEOMETRI
+
+# Rapikan geometri dan ubah CRS ke EPSG:4326 (untuk peta)
 clean_geometry <- function(x) {
   x <- sf::st_zm(x, drop = TRUE, what = "ZM")
   x <- sf::st_make_valid(x)
@@ -10,12 +11,16 @@ clean_geometry <- function(x) {
   sf::st_transform(x, 4326)
 }
 
-# Mengambil data dari database
+# 2. FUNGSI AMBIL DATA
+
+# Ambil semua data dari database, hasilnya berupa list
 load_geo_data <- function() {
   con <- connect_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   
-  # Data batas administrasi
+  # Langkah 1: baca data dari database
+  
+  # Batas administrasi
   kabupaten <- sf::st_read(
     con,
     query = 'SELECT * FROM public."KabupatenPacitan"',
@@ -28,14 +33,14 @@ load_geo_data <- function() {
     quiet = TRUE
   )
   
-  # Data permukiman
+  # Permukiman
   permukiman <- sf::st_read(
     con,
     query = 'SELECT * FROM public."Pemukiman"',
     quiet = TRUE
   )
   
-  # Data fasilitas kesehatan
+  # Fasilitas kesehatan (digabung dengan nama kecamatannya)
   faskes <- sf::st_read(
     con,
     query = '
@@ -50,7 +55,7 @@ load_geo_data <- function() {
     quiet = TRUE
   )
   
-  # Data hasil analisis multibencana
+  # Hasil analisis multibencana (tabel biasa, tanpa geometri)
   analisis <- DBI::dbGetQuery(
     con,
     'SELECT
@@ -66,20 +71,20 @@ load_geo_data <- function() {
      FROM public."analisis_multibencana"'
   )
   
-  # Penyesuaian geometri
+  # Langkah 2: rapikan geometri dan samakan CRS
   kabupaten <- clean_geometry(kabupaten)
   kecamatan <- clean_geometry(kecamatan)
   permukiman <- clean_geometry(permukiman)
   faskes <- clean_geometry(faskes)
   
-  # Menghapus data kecamatan tanpa nama
+  # Langkah 3: buang kecamatan yang namanya kosong
   if ("wadmkc" %in% names(kecamatan)) {
     kecamatan <- kecamatan[
       !is.na(kecamatan$wadmkc) & trimws(kecamatan$wadmkc) != "",
     ]
   }
   
-  # Mengembalikan seluruh data
+  # Langkah 4: kembalikan semua data dalam satu list
   list(
     kabupaten = kabupaten,
     kecamatan = kecamatan,

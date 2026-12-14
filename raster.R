@@ -1,11 +1,11 @@
-# ============================================================
-# PENGAMBILAN RASTER POSTGIS DAN KONVERSI UNTUK LEAFLET
-# Versi tanpa GDAL di database (untuk Neon / hosting online).
-# Nilai piksel diambil lewat ST_DumpValues, raster dibangun di R.
-# Raster dimuat saat dipilih, bukan sekaligus ketika app dibuka.
-# ============================================================
+# RASTER POSTGIS UNTUK LEAFLET
+# Versi tanpa GDAL di database (untuk Neon / hosting online)
+# Nilai piksel diambil lewat ST_DumpValues, raster dibangun di R
+# Raster dimuat saat dipilih, tidak sekaligus waktu app dibuka
 
-# Menjaga paket base64enc tetap terdeteksi (dipakai pengecekan di app.R)
+# 1. PERSIAPAN
+
+# Supaya package base64enc terdeteksi (dipakai pengecekan di app.R)
 invisible(base64enc::base64encode)
 
 # Daftar tabel raster PostGIS
@@ -19,17 +19,15 @@ raster_tables <- c(
   "Tsunami" = "hazard_tsunami"
 )
 
-# Cache raster agar tidak perlu mengambil ulang dari database
+# Cache raster supaya tidak diambil ulang dari database
 .raster_cache <- new.env(parent = emptyenv())
 
 
-# ============================================================
-# FUNGSI PEMUATAN RASTER
-# ============================================================
+# 2. FUNGSI PEMUATAN RASTER
 
 load_hazard_raster <- function(hazard_name) {
   
-  # Validasi jenis bencana
+  # Langkah 1: cek jenis bahaya
   if (!hazard_name %in% names(raster_tables)) {
     stop("Jenis ancaman bencana tidak dikenal: ", hazard_name)
   }
@@ -37,18 +35,17 @@ load_hazard_raster <- function(hazard_name) {
   cache_key  <- unname(raster_tables[[hazard_name]])
   table_name <- unname(raster_tables[[hazard_name]])
   
-  # Periksa cache
+  # Langkah 2: pakai cache kalau sudah ada
   if (exists(cache_key, envir = .raster_cache, inherits = FALSE)) {
     return(get(cache_key, envir = .raster_cache, inherits = FALSE))
   }
   
-  # ==========================================================
-  # 1. AMBIL METADATA DAN NILAI PIKSEL DARI POSTGIS
-  # ==========================================================
+  # Langkah 3: ambil ukuran, posisi, dan nilai piksel dari PostGIS
   
   con <- connect_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   
+  # Gabung semua tile (ST_Union), lalu ambil ukuran, posisi, resolusi, dan nilai piksel
   sql <- paste0(
     "WITH u AS (SELECT ST_Union(rast) AS r FROM public.",
     DBI::dbQuoteIdentifier(con, table_name),
@@ -62,14 +59,14 @@ load_hazard_raster <- function(hazard_name) {
   
   hasil <- DBI::dbGetQuery(con, sql)
   
+  # Berhenti kalau hasilnya kosong
   if (nrow(hasil) == 0 || is.na(hasil$nilai[1]) || !nzchar(hasil$nilai[1])) {
     stop("Raster ", hazard_name, " tidak menghasilkan data.")
   }
   
-  # ==========================================================
-  # 2. BANGUN RASTER DI R (terra)
-  # ==========================================================
+  # Langkah 4: bangun raster di R (terra)
   
+  # Ukuran, posisi, dan resolusi raster
   w   <- as.integer(hasil$w[1])
   h   <- as.integer(hasil$h[1])
   ulx <- as.numeric(hasil$ulx[1])
@@ -77,13 +74,15 @@ load_hazard_raster <- function(hazard_name) {
   sx  <- abs(as.numeric(hasil$sx[1]))
   sy  <- abs(as.numeric(hasil$sy[1]))
   
+  # Pecah teks nilai piksel jadi angka (nilai kosong jadi NA)
   nilai <- suppressWarnings(as.numeric(strsplit(hasil$nilai[1], ",", fixed = TRUE)[[1]]))
   
+  # Jumlah nilai harus sama dengan lebar x tinggi
   if (length(nilai) != w * h) {
     stop("Jumlah piksel tidak cocok: ", length(nilai), " vs ", w * h)
   }
   
-  # SRID raster pada PostGIS telah diverifikasi menggunakan 3395.
+  # SRID raster di PostGIS sudah dicek: EPSG:3395
   r <- terra::rast(
     nrows = h, ncols = w,
     xmin = ulx, xmax = ulx + w * sx,
@@ -95,21 +94,15 @@ load_hazard_raster <- function(hazard_name) {
   # Nilai tanpa data (-9999) dijadikan NA
   r[r <= -9999] <- NA
   
-  # ==========================================================
-  # 3. TRANSFORMASI CRS KE EPSG:4326
-  # ==========================================================
+  # Langkah 5: ubah CRS ke EPSG:4326
   
   r_4326 <- terra::project(r, "EPSG:4326", method = "bilinear")
   
-  # ==========================================================
-  # 4. KONVERSI KE RASTER LAYER UNTUK LEAFLET
-  # ==========================================================
+  # Langkah 6: ubah ke RasterLayer untuk Leaflet
   
   r_leaflet <- raster::raster(r_4326)
   
-  # ==========================================================
-  # 5. SIMPAN KE CACHE
-  # ==========================================================
+  # Langkah 7: simpan ke cache
   
   assign(cache_key, r_leaflet, envir = .raster_cache)
   
